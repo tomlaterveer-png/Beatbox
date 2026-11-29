@@ -10,7 +10,7 @@ button.sm{padding:5px 9px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:c
 #stat{font-weight:600}small{color:var(--mut)}input[type=file]{display:none}input[type=number]{width:84px}input[type=text]{flex:1;min-width:160px}
 .bar{display:grid;grid-template-columns:52px repeat(var(--n),1fr);gap:2px;margin:0 0 10px;align-items:center}.bar .lab{font-size:12px;color:var(--mut)}
 .c{height:26px;border-radius:4px;background:#1d2026;border:1px solid transparent;cursor:pointer;position:relative}.c.b{background:#262a31}.c.has::after{content:"";position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:#6b6f78}
-.c.on.kick{background:var(--kick)}.c.on.snare{background:var(--snare)}.c.on.hat{background:var(--hat)}.c.on.other{background:var(--other)}.c.on.has::after{background:#0008}.c.edit{border-color:#fff8}.c.play{outline:2px solid #fff}
+.c.on.kick{background:var(--kick)}.c.on.snare{background:var(--snare)}.c.on.hat{background:var(--hat)}.c.on.other{background:var(--other)}.c.on.tomh{background:#f59ad6}.c.on.tomm{background:#d877b8}.c.on.toml{background:#b2569a}.c.on.has::after{background:#0008}.c.edit{border-color:#fff8}.c.play{outline:2px solid #fff}
 .num{font-size:10px;color:var(--mut);text-align:center}.g{display:flex;gap:8px;align-items:center;padding:6px;border:1px solid var(--line);border-radius:8px;margin:5px 0;flex-wrap:wrap}.dot{width:12px;height:12px;border-radius:50%;flex:none}.g .n{color:var(--mut);min-width:64px;font-size:13px}
 details{margin:8px 0}summary{cursor:pointer;color:var(--mut)}
 </style></head><body>
@@ -1040,7 +1040,7 @@ details{margin:8px 0}summary{cursor:pointer;color:var(--mut)}
 (function (root) {
   'use strict';
   const node = typeof module !== 'undefined' && module.exports, MU = node ? require('./engine2_music.js') : root.BBXM;
-  const DR = ['kick', 'snare', 'hat', 'clap', 'perc'], NAMES = DR.concat(['bass', 'lead', 'ignore']), LET = 'ABCDEFGHIJKLMNOP';
+  const DR = ['kick', 'snare', 'hat', 'clap', 'perc', 'tomh', 'tomm', 'toml'], NAMES = DR.concat(['toms', 'bass', 'lead', 'ignore']), LET = 'ABCDEFGHIJKLMNOP';
   const med = v => { const s = Array.from(v).sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
 
   // groups in a stable order (largest first), each with a letter
@@ -1073,7 +1073,7 @@ details{margin:8px 0}summary{cursor:pointer;color:var(--mut)}
   }
 
   const ACTIONS = [
-    { op: 'name', group: 'B', as: 'snare', note: 'name a sound group: kick, snare, hat, clap, perc, bass, lead or ignore' },
+    { op: 'name', group: 'B', as: 'snare', note: 'name a sound group: kick, snare, hat, clap, perc, tomh, tomm, toml (high / mid / low tom), toms (its sounds are spread over high, mid and low tom by pitch), bass, lead or ignore' },
     { op: 'merge', groups: ['A', 'D'], as: 'kick', note: 'several groups are the same drum' },
     { op: 'restore', as: 'snare', note: 'the sounds that were set aside (breath, quiet sounds) are a drum after all' },
     { op: 'one', group: 'B', note: 'the "one" of the bar is where this group first sounds; or { op: "one", shift: 4 } to move it by steps' },
@@ -1088,6 +1088,15 @@ details{margin:8px 0}summary{cursor:pointer;color:var(--mut)}
     { op: 'swing', amount: 0.3, note: 'delay every second eighth (0 to 0.6)' }
   ];
 
+  // "toms": hits idx of a take go to high, mid or low tom by how high they sound (pitch when most are pitched, else
+  // brightness); the range is cut in three equal parts, a narrow range is all mid tom. Returns { hit index: 'tomh' | 'tomm' | 'toml' }.
+  function spreadToms(take, idx) {
+    const P = take.P, pit = i => P.tone[i] >= 0.09 && P.f0[i] > 0, pitched = idx.filter(pit).length >= idx.length * 0.6;
+    const h = i => (pitched ? (pit(i) ? Math.log2(P.f0[i]) : null) : Math.log2(P.cent[i] + 50)), v = idx.map(h).filter(x => x != null), out = {};
+    const lo = Math.min(...v), r = Math.max(...v) - lo, flat = !v.length || r < (pitched ? 2.5 / 12 : 0.25);
+    idx.forEach(i => { const x = h(i); out[i] = flat || x == null ? 'tomm' : x < lo + r / 3 ? 'toml' : x < lo + 2 * r / 3 ? 'tomm' : 'tomh'; });
+    return out;
+  }
   // carry the actions out. S = acoustic scores (n*3) as used for MU.understand. Returns the pattern after the edits.
   function apply(take, S, actions, opts) {
     opts = opts || {}; const ignored = [], fixed = {}, u0 = MU.understand(take, S, opts.u || {}), G = groups(take, u0), byId = {}; G.forEach(o => byId[o.id] = o);
@@ -1113,12 +1122,13 @@ details{margin:8px 0}summary{cursor:pointer;color:var(--mut)}
     const W = feel || u.spb, tri = W === 12 && u.spb === 16, toW = s => u.spb === W ? s : W === 12 ? Math.round(s * 12 / 16) : Math.round(s * 16 / 12);
     let phase = W === 16 && u.spb === 16 ? u.phase : 0; if (phaseOf != null && u.steps[phaseOf] >= 0) phase = toW(u.steps[phaseOf]); phase = (((phase + shift) % W) + W) % W;
     const names = u.names.slice(); if (restore) take.hits.forEach((h, i) => { if (take.weak[i] && names[i] === 'skip') names[i] = restore; });
+    const tm = names.map((n, i) => (n === 'toms' ? i : -1)).filter(i => i >= 0); if (tm.length) { const sp = spreadToms(take, tm); tm.forEach(i => (names[i] = sp[i])); }
     // cells per bar; weak hits that were restored get the step of where they fall
     const stepAt = i => { if (u.steps[i] >= 0) return toW(u.steps[i]); let j = i; while (j >= 0 && u.steps[j] < 0) j--; return j < 0 ? -1 : toW(u.steps[j] + Math.round((take.hits[i].t - take.hits[j].t) / u.step)); };
     const cells = {}, put = (d, s) => { if (s < 0) return; (cells[d] = cells[d] || new Set()).add(s); }; let last = 0;
     names.forEach((n, i) => { if (!DR.includes(n)) return; let s = stepAt(i); if (s < 0) return; s -= phase; if (s < 0) s += W * Math.ceil(-s / W); if (factor === 0.5) s = Math.round(s / 2); else if (factor === 2) s *= 2; put(n, s); last = Math.max(last, s); });
     let bars = Math.floor(last / W) + 1;
-    const barOf = b => [...Array(W)].map((_, k) => ['snare', 'kick', 'clap', 'perc', 'hat'].find(d => cells[d] && cells[d].has(b * W + k)) || null);
+    const barOf = b => [...Array(W)].map((_, k) => ['snare', 'kick', 'clap', 'perc', 'tomh', 'tomm', 'toml', 'hat'].find(d => cells[d] && cells[d].has(b * W + k)) || null);
     const fillBars = new Set(factor === 1 && W === 16 ? u.fills.map(f => f.bar) : []);
     if (tidy || pattern) { // regular bar = what most bars agree on
       const cnt = [...Array(W)].map(() => ({})); for (let b = 0; b < bars; b++) barOf(b).forEach((d, k) => { if (d) cnt[k][d] = (cnt[k][d] || 0) + 1; });
@@ -1141,7 +1151,7 @@ details{margin:8px 0}summary{cursor:pointer;color:var(--mut)}
   }
 
   // ---------- common sentences, no model needed ----------
-  const DRW = { kick: /\b(kick|bass ?drum|boom|bum|doom|bombo)\b/i, snare: /\b(snare|caja|redoblante)\b/i, hat: /\b(hi-?hats?|hats?|charles|platillos?)\b/i, clap: /\b(claps?|klap|palmas?)\b/i };
+  const DRW = { tomh: /\bhigh(er)?[- ]?toms?\b/i, toml: /\b(low(er)?|floor)[- ]?toms?\b/i, tomm: /\bmid(dle)?[- ]?toms?\b/i, toms: /\btoms?\b|\btom-?toms?\b/i, kick: /\b(kick|bass ?drum|boom|bum|doom|bombo)\b/i, snare: /\b(snare|caja|redoblante)\b/i, hat: /\b(hi-?hats?|hats?|charles|platillos?)\b/i, clap: /\b(claps?|klap|palmas?)\b/i };
   const drumIn = s => Object.keys(DRW).find(d => DRW[d].test(s));
   function parseLocal(text, take, u) {
     const t = ' ' + text.toLowerCase().replace(/[.!?]/g, ' , ') + ' ', G = groups(take, u), A = [], pick = f => G.slice().sort(f)[0];
@@ -1149,8 +1159,12 @@ details{margin:8px 0}summary{cursor:pointer;color:var(--mut)}
       : /\b(bright(est)?|high(est)?|sharp|hoog|hoge|agud[oa])\b/.test(s) ? pick((a, b) => b.b - a.b) : /\b(dark(est)?|low(est)?|deep|laag|lage|grave)\b/.test(s) ? pick((a, b) => a.b - b.b)
       : /\b(long(est)?|lang(e|ste)?|larg[oa])\b/.test(s) ? pick((a, b) => b.dur - a.dur) : /\b(short(est)?|kort(e|ste)?|cort[oa])\b/.test(s) ? pick((a, b) => a.dur - b.dur)
       : /\b(first|eerste|primer[oa]?)\b/.test(s) ? pick((a, b) => a.first - b.first) : /\b(most|biggest|meeste)\b/.test(s) ? G[0] : null;
+    // "it's all the same sound ... maybe with a tom" (any sentence of the message): every sound group becomes toms,
+    // spread over high / mid / low by pitch
+    if (DRW.toms.test(t) && !/\b(high(er)?|low(er)?|floor|mid(dle)?)[- ]?toms?\b/.test(t) && /\b(all|everything|every sound|same sounds?|one sound|whole take|this take|percussion)\b/.test(t)) return G.map(o => ({ op: 'name', group: o.id, as: 'toms' }));
     for (const s of t.split(/,|;| and then | but | en dan | pero /)) {
-      const d = drumIn(s); let m;
+      let d = drumIn(s), m;
+      if (d === 'toms') d = 'tomm'; // adding, removing or layering needs one drum
       if (/\b(breath\w*|adem\w*|respir\w*|inhale\w*)\b/.test(s)) { if (/\b(ignore|not|no |leave out|negeer|niet|ignora)\b/.test(s)) { /* already set aside by default */ } else if (d) A.push({ op: 'restore', as: d }); continue; }
       if (/\bhalf[- ]?time\b|\bhalf (the )?(tempo|speed)\b|\bhalf zo snel\b|\bhalve (tempo|snelheid)\b|\bmitad\b/.test(s)) { A.push({ op: 'tempo', factor: 0.5 }); continue; }
       if (/\bdouble[- ]?time\b|\btwice as fast\b|\bdubbel\b|\btwee keer zo snel\b|\bdoble\b/.test(s)) { A.push({ op: 'tempo', factor: 2 }); continue; }
@@ -1169,7 +1183,7 @@ details{margin:8px 0}summary{cursor:pointer;color:var(--mut)}
       if (/\b(don'?t quantize|keep (it |the )?(loose|timing|feel)|niet kwantiseren|sin cuantizar)\b/.test(s)) { A.push({ op: 'quantize', strength: 0 }); continue; }
       if (/\bswing\b/.test(s)) { A.push({ op: 'swing', amount: 0.3 }); continue; }
       // "the loud one is the snare", "the bright short sound should be a hat", "the low ones are kicks"
-      if ((m = s.match(/(.*?)\b(is|are|was|were|should be|must be|=|moet|zijn|es|son)\b(.*)/))) { const o = which(m[1]), as = drumIn(m[3]) || (/\b(ignore\w*|left out|nothing|noise|negeer\w*|niets|ruido)\b/.test(m[3]) ? 'ignore' : /\bbass\b/.test(m[3]) ? 'bass' : null); if (o && as) A.push({ op: 'name', group: o.id, as }); }
+      if ((m = s.match(/(.*?)\b(is|are|was|were|should be|must be|=|moet|zijn|es|son)\b(.*)/))) { const o = which(m[1]), as = (DRW.tomh.test(m[3]) || DRW.toml.test(m[3]) || DRW.tomm.test(m[3]) ? drumIn(m[3]) : DRW.toms.test(m[3]) ? 'toms' : drumIn(m[3])) || (/\b(ignore\w*|left out|nothing|noise|negeer\w*|niets|ruido)\b/.test(m[3]) ? 'ignore' : /\bbass\b/.test(m[3]) ? 'bass' : null); if (o && as) A.push({ op: 'name', group: o.id, as }); }
     }
     return A;
   }
@@ -1182,13 +1196,13 @@ details{margin:8px 0}summary{cursor:pointer;color:var(--mut)}
       user: 'What the engine heard:\n' + description + '\n\nWhat the person said:\n' + userText
     };
   }
-  const api = { groups, describe, ACTIONS, apply, parseLocal, prompt };
+  const api = { groups, describe, ACTIONS, apply, parseLocal, prompt, spreadToms };
   if (node) module.exports = api; else root.BBXE = api;
 })(typeof window !== 'undefined' ? window : this);
 
 const MU=BBXM;
-const $=id=>document.getElementById(id),ROWS=['kick','snare','hat','other'],COL={kick:'#e4572e',snare:'#f3a712',hat:'#4cb5ae',other:'#c77dff',clap:'#c77dff',skip:'#555',bass:'#7aa2f7',lead:'#9ece6a'};
-const NAMES=['kick','snare','hat','other','bass','lead','skip'];let FR=null;
+const $=id=>document.getElementById(id),ROWS=['kick','snare','hat','tomh','tomm','toml','other'],RLAB={tomh:'hi tom',tomm:'mid tom',toml:'lo tom'},COL={kick:'#e4572e',snare:'#f3a712',hat:'#4cb5ae',tomh:'#f59ad6',tomm:'#d877b8',toml:'#b2569a',toms:'#d877b8',other:'#c77dff',clap:'#c77dff',skip:'#555',bass:'#7aa2f7',lead:'#9ece6a'};
+const NAMES=['kick','snare','hat','toms','tomh','tomm','toml','other','bass','lead','skip'];let FR=null;
 let AC=null,X=null,SR=0,take=null,U=null,S=null,named={},edits={},G=null,srcs=[],timer=null,playT0=0,ST=null,lib=BBX.libEmpty(),OV=null,NS=[],NPART=[],said=[];
 try{const s=localStorage.getItem('bbx.kit2');if(s){const o=JSON.parse(s);lib.Z=o.Z;lib.M=o.M;lib.y=o.y;lib.n=o.y.length;}}catch(e){}
 function kitInfo(){const c={};lib.y.forEach(v=>c[v]=(c[v]||0)+1);$('kit').textContent=lib.y.length?'My kit: '+Object.entries(c).map(([k,v])=>v+' '+k).join(', ')+'. Names come from your kit first.':'My kit is empty: names are the engine\'s first guess.';}kitInfo();
@@ -1217,7 +1231,8 @@ function understand(){U=MU.understand(take,S,{fixed:named});
   }
   $('bpm').value=(60/(G.step*G.spb/4)).toFixed(1);$('spb').value=G.spb;render();}
 const stepOf=t=>Math.round((t-G.phi)/G.step),timeOf=k=>G.phi+k*G.step;
-function hitNames(){return take.hits.map((h,i)=>{if(take.weak[i]&&!(named[-1]))return 'skip';const g=take.labels[i];if(named[g])return named[g];return U?U.names[i]:take.names[i];});}
+function hitNames(){const nm=take.hits.map((h,i)=>{if(take.weak[i]&&!(named[-1]))return 'skip';const g=take.labels[i];if(named[g])return named[g];return U?U.names[i]:take.names[i];});
+  const tm=nm.map((n,i)=>n==='toms'?i:-1).filter(i=>i>=0);if(tm.length){const sp=BBXE.spreadToms(take,tm);tm.forEach(i=>nm[i]=sp[i]);}return nm;} // toms: spread over high / mid / low by pitch
 // cells: engine proposal from hits, then the user's edits on top
 function cells(){const nm=hitNames(),c={},has={};ROWS.forEach(r=>c[r]=new Set());take.hits.forEach((h,i)=>{const k=stepOf(h.t);if(k<0)return;has[k]=1;if(OV)return;const r=nm[i]==='skip'||nm[i]==='bass'||nm[i]==='lead'?null:ROWS.includes(nm[i])?nm[i]:'other';if(r)c[r].add(k);});
   if(OV)Object.entries(OV).forEach(([d,st])=>{const r=ROWS.includes(d)?d:'other';st.forEach(k=>c[r].add(k));});
@@ -1239,13 +1254,13 @@ $('wave').onclick=e=>{if(!X)return;const r=e.target.getBoundingClientRect(),t=(e
 function drawGrid(){const box=$('grid');box.innerHTML='';const {c,has}=cells(),N=nSteps(),spb=G.spb;
   for(let b=0;b*spb<N;b++){const d=document.createElement('div');d.className='bar';d.style.setProperty('--n',spb);
     d.innerHTML='<span class="lab">bar '+(b+1)+'</span>'+[...Array(spb)].map((_,k)=>`<span class="num">${k%(spb/4)===0?k/(spb/4)+1:''}</span>`).join('');
-    ROWS.forEach(r=>{d.insertAdjacentHTML('beforeend',`<span class="lab">${r}</span>`);for(let k=0;k<spb;k++){const s=b*spb+k,e=document.createElement('span');e.className='c '+r+(k%(spb/4)===0?' b':'')+(c[r].has(s)?' on':'')+(has[s]?' has':'')+((r+':'+s) in edits?' edit':'');e.dataset.s=s;
+    ROWS.forEach(r=>{d.insertAdjacentHTML('beforeend',`<span class="lab">${RLAB[r]||r}</span>`);for(let k=0;k<spb;k++){const s=b*spb+k,e=document.createElement('span');e.className='c '+r+(k%(spb/4)===0?' b':'')+(c[r].has(s)?' on':'')+(has[s]?' has':'')+((r+':'+s) in edits?' edit':'');e.dataset.s=s;
       e.onclick=()=>{const key=r+':'+s,cur=c[r].has(s);edits[key]=cur?0:1;drawGrid();if(!cur)blip(r);};d.appendChild(e);}});
     box.appendChild(d);}}
 function drawGroups(){const box=$('groups');box.innerHTML='';if(!take||!take.n)return;const {order,medoid}=BBX.askOrder(take.D,take.n,take.labels),nm=hitNames();
   const mk=(gid,idx,first)=>{const tally={};idx.forEach(i=>tally[nm[i]]=(tally[nm[i]]||0)+1);const top=Object.keys(tally).sort((a,b)=>tally[b]-tally[a])[0];const d=document.createElement('div');d.className='g';
     d.innerHTML=`<span class="dot" style="background:${COL[top]||'#c77dff'}"></span><button class="sm">▶ one</button><button class="sm">▶ several</button><span class="n">${idx.length} sound${idx.length>1?'s':''}${gid<0?' set aside':''}</span>`;
-    const sel=document.createElement('select');NAMES.forEach(n=>{const o=document.createElement('option');o.value=n;o.textContent=n==='skip'?'ignore (breath / noise)':n;if(n===top)o.selected=true;sel.appendChild(o);});
+    const sel=document.createElement('select');NAMES.forEach(n=>{const o=document.createElement('option');o.value=n;o.textContent=n==='skip'?'ignore (breath / noise)':n==='toms'?'toms by pitch':RLAB[n]||n;if(n===(named[gid]||top))o.selected=true;sel.appendChild(o);});
     sel.onchange=()=>{named[gid]=sel.value;edits={};understand();};d.appendChild(sel);const bs=d.querySelectorAll('button');bs[0].onclick=()=>hear([first]);bs[1].onclick=()=>hear(idx.slice(0,8));box.appendChild(d);};
   order.forEach(g=>mk(g,take.labels.map((l,i)=>l===g?i:-1).filter(i=>i>=0),medoid[g]));
   const w=take.labels.map((l,i)=>l<0?i:-1).filter(i=>i>=0);if(w.length)mk(-1,w,w[0]);}
@@ -1255,6 +1270,7 @@ $('stop').onclick=stopAll;
 function hear(ix){stopAll();const a=ac();let t=a.currentTime+0.05;ix.forEach(i=>{const h=take.hits[i],s0=Math.max(0,Math.round(h.t*SR)-Math.round(0.01*SR)),nx=i+1<take.n?Math.round(take.hits[i+1].t*SR):X.length,len=Math.max(64,Math.min(nx-s0,Math.round(0.45*SR)));
   const b=a.createBuffer(1,len,SR);b.copyToChannel(X.subarray(s0,s0+len),0);const s=a.createBufferSource();s.buffer=b;s.connect(a.destination);s.start(t);srcs.push(s);t+=len/SR+0.12;});}
 function drum(a,name,t,v){const g=a.createGain();g.connect(a.destination);
+  if(name.startsWith('tom')){const f={tomh:165,tomm:122,toml:90}[name]||122,o=a.createOscillator();o.frequency.setValueAtTime(f*1.45,t);o.frequency.exponentialRampToValueAtTime(f,t+0.09);g.gain.setValueAtTime(v*0.85,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.45);o.connect(g);o.start(t);o.stop(t+0.47);srcs.push(o);return;}
   if(name==='kick'){const o=a.createOscillator();o.frequency.setValueAtTime(155,t);o.frequency.exponentialRampToValueAtTime(45,t+0.11);g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.3);o.connect(g);o.start(t);o.stop(t+0.32);srcs.push(o);return;}
   const len=name==='hat'?0.05:0.2,b=a.createBuffer(1,Math.round(a.sampleRate*len),a.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
   const s=a.createBufferSource();s.buffer=b;const f=a.createBiquadFilter();f.type=name==='hat'?'highpass':'bandpass';f.frequency.value=name==='hat'?7000:name==='snare'?2400:1100;f.Q.value=0.8;
@@ -1316,7 +1332,7 @@ function dl(name,blob){if(SAVE){SAVE.save({filename:name,data:blob}).catch(()=>{
 function wav(){const n=X.length,b=new DataView(new ArrayBuffer(44+2*n)),w=(o,s)=>[...s].forEach((ch,i)=>b.setUint8(o+i,ch.charCodeAt(0)));w(0,'RIFF');b.setUint32(4,36+2*n,true);w(8,'WAVEfmt ');b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);b.setUint32(24,SR,true);b.setUint32(28,SR*2,true);b.setUint16(32,2,true);b.setUint16(34,16,true);w(36,'data');b.setUint32(40,2*n,true);for(let i=0;i<n;i++)b.setInt16(44+2*i,Math.max(-1,Math.min(1,X[i]))*32767,true);return new Blob([b],{type:'audio/wav'});}
 $('save').onclick=()=>{if(!take)return;dl(ST+'.wav',wav());setTimeout(()=>dl(ST+'.labels.json',new Blob([JSON.stringify(labels())],{type:'application/json'})),300);$('stat').textContent='Saved '+ST+'.wav and '+ST+'.labels.json to your downloads.';};
 $('copy').onclick=async()=>{if(!take)return;try{await navigator.clipboard.writeText(JSON.stringify(labels()));$('stat').textContent='Labels copied. Paste them into the chat together with the recording.';}catch(e){$('stat').textContent='Could not copy here.';}};
-$('midi').onclick=()=>{if(!take)return;const {c}=cells(),GM={kick:36,snare:38,hat:42,other:39},bpm=60/(G.step*G.spb/4),t00=Math.min(0,G.phi),dn=[];
+$('midi').onclick=()=>{if(!take)return;const {c}=cells(),GM={kick:36,snare:38,hat:42,tomh:50,tomm:47,toml:45,other:39},bpm=60/(G.step*G.spb/4),t00=Math.min(0,G.phi),dn=[];
   ROWS.forEach(r=>c[r].forEach(k=>{const t=timeOf(k)-t00;if(t>=0)dn.push({t0:t,t1:t+0.08,midi:GM[r],vel:100,bend:[],expr:[]});}));dn.sort((p,q)=>p.t0-q.t0);
   const sh=n=>Object.assign({},n,{t0:n.t0-t00,t1:n.t1-t00,bend:n.bend.map(([t,v])=>[t-t00,v]),expr:n.expr.map(([t,v])=>[t-t00,v])}),tr=[{name:'Drums',channel:9,program:0,notes:dn}];
   const bass=NS.filter((_,i)=>NPART[i]==='bass').map(sh),lead=NS.filter((_,i)=>NPART[i]==='lead').map(sh);if(bass.length)tr.push({name:'Bass',channel:0,program:33,notes:bass});if(lead.length)tr.push({name:'Lead',channel:1,program:65,notes:lead});
